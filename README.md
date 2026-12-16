@@ -73,10 +73,18 @@ Setup can be done within 15 minutes.
    very first sign-in: the portal then asks you to choose your own username and password, stores the
    password as a salted hash (never in plain text), and ignores the `.env` values from then on.
 
-6. **(Optional) Set a domain.** Point its DNS at your VPS and set `DOMAIN` in `.env` for a trusted
-   certificate. Without it, the browser shows a certificate warning — safe to click through. After
-   the first start, the trusted certificate can take a few minutes to arrive; until then you'll see
-   the same warning.
+6. **(Recommended) Use your own domain.** Set the DNS A record of a domain you own to your VPS's IP
+   address, without a proxy or CDN in between, and fill it in as `DOMAIN` in `.env`. You get:
+   - **The best disguise.** Your connection looks like a visit to a small welcome page on your own
+     domain, which really does belong to your server.
+   - **A trusted certificate**, requested and renewed automatically. This needs port 80 to be reachable.
+     It can take a few minutes after the first start; until then the browser shows a warning.
+
+   The first start checks that the domain points to your VPS and stops if it doesn't. Run
+   `docker compose logs scanner` to see what to correct.
+
+   Without a domain everything works too, but the browser shows a certificate warning when you open the
+   portal (safe to click through), and your connection is disguised as somebody else's website.
 
 7. **Raise the connection limits.** Small VPSes allow only a few thousand tracked connections by
    default. Once that table is full, connecting becomes extremely slow until you restart the stack.
@@ -92,8 +100,8 @@ Setup can be done within 15 minutes.
    On first start, the stack automatically generates a unique client identity, REALITY keypair, and
    TLS certificate — no manual configuration required beyond the portal credentials above.
 
-   The first start takes a few minutes longer, because it looks for a website near your server to
-   disguise your connection as. To do so it makes one ordinary HTTPS connection to each of the 512
+   The first start takes a few minutes longer, because it looks for websites near your server that your
+   connection can be disguised as. To do so it makes one ordinary HTTPS connection to each of the 512
    nearest addresses, once. Some hosting providers don't allow scanning, however small; if yours
    doesn't, set `SNI_DOMAIN` in `.env` to a website of your choice first and the scan is skipped.
 
@@ -116,17 +124,27 @@ Setup can be done within 15 minutes.
 ## Changing the camouflage website
 
 In the portal, open **Camouflage website** to see which website your connection is disguised as and
-to choose another. The portal checks that the new one is suitable before using it.
+to choose another:
+
+1. **Your own domain** (偷自己, "steal oneself"): the `DOMAIN` from `.env`. Recommended. To show your own
+   page instead of the default welcome page, put an `index.html` in `data/website` and run
+   `docker compose restart website`. A page of your own is also harder to recognize, because the
+   default one is the same for everybody.
+2. **Niche domains nearby** (偷邻居, "steal neighbors"): lesser-known websites found near your server.
+3. **A different domain** that you enter yourself.
+
+The portal checks that the new one is suitable before using it.
 
 Leave **Keep existing devices working** on and nobody has to do anything: your server accepts both
 the old and the new website. Once every device has scanned the new QR code, you can remove the old one.
 An old website that gets blocked or goes offline stops working for the devices that still use it.
 
 **Already running an older version?** Yours is probably disguised as `swcdn.apple.com`, which Xray now
-warns about. Download the new `docker-compose.yaml` (step 4), then update and look for better websites:
+warns about. Download the new `docker-compose.yaml` (step 4), optionally set `DOMAIN` (step 6), then
+update and look for better websites:
 ```
 docker compose pull
 docker compose run --rm scanner --force
 docker compose up -d
 ```
-The results appear as suggestions on the **Camouflage website** page.
+Then choose one on the **Camouflage website** page. Nothing changes until you do.

@@ -108,7 +108,12 @@
   .check{display:flex;gap:8px;align-items:flex-start;margin:0 0 6px;font-size:.85rem;font-weight:600;
     letter-spacing:0;text-transform:none;color:var(--ink)}
   .check input{margin:2px 0 0}
-  .choices{margin:0 0 16px}
+  fieldset{border:1px solid var(--line);border-radius:10px;margin:0 0 16px;padding:8px 14px 12px;min-width:0}
+  legend{font-size:.85rem;font-weight:600;padding:0 6px;margin-left:-6px}
+  legend span{color:var(--label);font-weight:400}
+  fieldset .note{margin:0 0 8px}
+  fieldset input[type=text]{margin:4px 0 0}
+  .choice small.problem{color:var(--error)}
   .choice{display:flex;gap:10px;align-items:flex-start;margin:0;padding:8px 0;border-top:1px solid var(--line);
     font-size:.85rem;font-weight:400;letter-spacing:0;text-transform:none;color:var(--ink);cursor:pointer}
   .choice input{margin:2px 0 0;flex:none}
@@ -147,22 +152,44 @@
   <h2>Choose a website</h2>
   <p class="error" role="alert" th:if="${error}" th:text="${error}">Not a valid domain.</p>
   <form method="post" action="/camouflage">
-    <div class="choices" role="radiogroup" aria-label="Website" th:unless="${#lists.isEmpty(candidates)}">
-      <p class="note">These were found near your server, with the most stable ones first.</p>
+    <fieldset>
+      <legend>1. Use your own domain <span lang="zh">(偷自己 / Steal Oneself)</span></legend>
+      <p class="note">The most stable choice. Visitors see a simple welcome page on your own server, and the domain
+        really belongs to this address.</p>
+      <label class="choice" th:if="${ownDomain}" th:classappend="${ownDomain == active} ? 'in-use'">
+        <input type="radio" name="choice" th:value="${ownDomain}" th:disabled="${ownDomain == active}"
+               th:checked="${ownDomain == selected}"/>
+        <span><th:block th:text="${ownDomain}">example.com</th:block><b th:if="${ownDomain == active}"> (in use)</b>
+          <small class="problem" th:if="${ownProblem}" th:text="${ownProblem}">No certificate yet.</small></span>
+      </label>
+      <p class="note" th:unless="${ownDomain}">To use this, point a domain to this server, set it as <code>DOMAIN</code> in
+        <code>.env</code> and run <code>docker compose up -d</code>.</p>
+    </fieldset>
+
+    <fieldset>
+      <legend>2. <th:block th:text="${inUnitedStates} ? 'Niche US domains' : 'Niche domains nearby'">Niche US domains</th:block>
+        <span lang="zh">(偷邻居 / Stealing Neighbors)</span></legend>
+      <p class="note" th:unless="${#lists.isEmpty(candidates)}">Lesser-known websites found near your server, best ones first.</p>
+      <p class="note" th:if="${#lists.isEmpty(candidates)}">None found yet. To look for them, run
+        <code>docker compose run --rm scanner --force</code> on your server.</p>
       <label class="choice" th:each="c : ${candidates}" th:classappend="${c.domain == active} ? 'in-use'">
         <input type="radio" name="choice" th:value="${c.domain}" th:disabled="${c.domain == active}"
                th:checked="${c.domain == selected}"/>
         <span><th:block th:text="${c.domain}">www.example.org</th:block><b th:if="${c.domain == active}"> (in use)</b>
           <small th:text="${c.reasons}">real website</small></span>
       </label>
+    </fieldset>
+
+    <fieldset>
+      <legend>3. A different domain</legend>
       <label class="choice">
         <input type="radio" name="choice" value="" id="custom" th:checked="${selected == null}"/>
-        <span>Another website<small>Enter your own choice below</small></span>
+        <span>Enter a website yourself</span>
       </label>
-    </div>
-    <label for="domain">Your own choice</label>
-    <input type="text" id="domain" name="domain" maxlength="253" autocapitalize="none" autocomplete="off"
-           spellcheck="false" placeholder="www.example.com" th:value="${entered}"/>
+      <input type="text" id="domain" name="domain" maxlength="253" autocapitalize="none" autocomplete="off"
+             aria-label="Website" spellcheck="false" placeholder="www.example.com" th:value="${entered}"/>
+    </fieldset>
+
     <label class="check"><input type="checkbox" name="keepExisting" value="true" id="keep"
            th:checked="${keepExisting == null or keepExisting}"/> Keep existing devices working</label>
     <p class="note">Leave this on and nobody has to do anything: the server accepts both the old and the new website.
@@ -189,10 +216,10 @@
 </main>
 
 <script>
-  // Typing a website selects "Another website".
+  // Typing a website selects option 3.
   document.getElementById('domain').addEventListener('input', function(){
     var custom = document.getElementById('custom');
-    if (custom) custom.checked = true;
+    custom.checked = true;
   });
 </script>
 </body>

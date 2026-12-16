@@ -20,7 +20,7 @@ services:
       # Setting this in .env skips the scan, which briefly connects to the 512 addresses
       # nearest to this server. Some hosting providers don't allow that.
       SNI_DOMAIN: ${SNI_DOMAIN:-}
-      # Only so the scanner never picks your own domain as the disguise.
+      # Checked on first start: it must point to this server.
       DOMAIN: ${DOMAIN:-}
 
   # ── 0. Identity generator — creates UUID/shortId/keypair once, on first start ──
@@ -35,9 +35,37 @@ services:
     volumes:
       - ./data:/etc/xray
     environment:
-      # Camouflage domain, used only on first start. Leave blank to use the best one the
-      # scanner found. Change it later in the portal, not here.
+      # Camouflage domain, used only on first start. Leave blank to use your own DOMAIN, or the
+      # best one the scanner found if you have none. Change it later in the portal, not here.
       SNI_DOMAIN: ${SNI_DOMAIN:-}
+      DOMAIN: ${DOMAIN:-}
+      OWN_WEBSITE: website:443
+
+  # ── 0. Website — the welcome page that visitors of your own DOMAIN see ─────────────────────
+  # Only reachable through xray. Does nothing when DOMAIN is blank.
+  website:
+    build:
+      context: ./website
+    image: ghcr.io/jeltechnologies/meseefree-website:latest
+    container_name: meseefree-website
+    restart: unless-stopped
+    init: true
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    networks:
+      - xray-net
+    volumes:
+      - ./data/tls:/tls:ro
+      # Put your own index.html here to replace the default page.
+      - ./data/website:/custom:ro
+    environment:
+      DOMAIN: ${DOMAIN:-}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   # ── 1. Xray core (VLESS+REALITY) ───────────────────────────────────────────
   xray:
@@ -47,6 +75,8 @@ services:
     depends_on:
       init:
         condition: service_completed_successfully
+      website:
+        condition: service_started
     networks:
       - xray-net
     ports:
@@ -59,6 +89,10 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
+        # REALITY studies the camouflage website when it starts, so give our own one a moment.
+        if grep -q '"website:443"' /etc/xray/config.json; then
+          for i in 1 2 3 4 5 6 7 8 9 10; do nc -z website 443 2>/dev/null && break; sleep 1; done
+        fi
         marker=/etc/xray/tls/xray-restart
         seen=$$(cat $$marker 2>/dev/null)
         /usr/bin/xray run -config /etc/xray/config.json &
@@ -131,12 +165,15 @@ services:
       XRAY_PORT: "${XRAY_PORT:-443}"
       # Tells the portal that the xray service above restarts itself on request.
       XRAY_AUTO_RESTART: "true"
+      # Where the website service above serves your own DOMAIN.
+      OWN_WEBSITE: website:443
       # External port the portal is published on (the "16810" side of the "16810:8080"
       # mapping above) — purely so the portal can print its own URL at startup, see
       # ConnectionInfoProvider. Only change this if you also change the port mapping above.
       PORTAL_PORT: "${PORTAL_PORT:-16810}"
       # Optional. Point a real domain's DNS A/AAAA record at this server and set it in
-      # .env to get an automatically issued and renewed Let's Encrypt certificate —
+      # .env to use it as your camouflage website, with an automatically issued and renewed
+      # Let's Encrypt certificate —
       # requires port 80 above to be reachable from the internet (forward it on your
       # router if you're behind NAT). Leave blank to keep using the self-signed
       # certificate that's generated automatically on first start; HTTPS works either way.

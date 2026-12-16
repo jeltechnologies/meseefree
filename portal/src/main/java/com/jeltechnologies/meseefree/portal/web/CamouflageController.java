@@ -2,6 +2,7 @@ package com.jeltechnologies.meseefree.portal.web;
 
 import com.jeltechnologies.meseefree.portal.camouflage.CamouflageCandidates;
 import com.jeltechnologies.meseefree.portal.camouflage.CamouflageDomainChecker;
+import com.jeltechnologies.meseefree.portal.config.PortalProperties;
 import com.jeltechnologies.meseefree.portal.connection.ConnectionInfoProvider;
 import com.jeltechnologies.meseefree.portal.connection.XrayRestarter;
 import org.slf4j.Logger;
@@ -26,13 +27,16 @@ public class CamouflageController {
     private final CamouflageDomainChecker checker;
     private final CamouflageCandidates candidates;
     private final XrayRestarter xrayRestarter;
+    private final PortalProperties properties;
 
     public CamouflageController(ConnectionInfoProvider connectionInfoProvider, CamouflageDomainChecker checker,
-                                CamouflageCandidates candidates, XrayRestarter xrayRestarter) {
+                                CamouflageCandidates candidates, XrayRestarter xrayRestarter,
+                                PortalProperties properties) {
         this.connectionInfoProvider = connectionInfoProvider;
         this.checker = checker;
         this.candidates = candidates;
         this.xrayRestarter = xrayRestarter;
+        this.properties = properties;
     }
 
     @GetMapping("/camouflage")
@@ -41,6 +45,9 @@ public class CamouflageController {
         model.addAttribute("active", domains.getFirst());
         model.addAttribute("activeFlagged", CamouflageDomainChecker.flagged(domains.getFirst()));
         model.addAttribute("earlier", domains.subList(1, domains.size()));
+        model.addAttribute("ownDomain", properties.ownWebsiteDomain().orElse(null));
+        model.addAttribute("ownProblem", checker.ownWebsiteProblem().orElse(null));
+        model.addAttribute("inUnitedStates", "United States".equals(connectionInfoProvider.connectionInfo().country()));
         model.addAttribute("candidates", candidates.list());
         model.addAttribute("applied", model.containsAttribute("changed") || model.containsAttribute("removed"));
         model.addAttribute("autoRestart", xrayRestarter.automatic());
@@ -51,7 +58,7 @@ public class CamouflageController {
     public String change(@RequestParam(defaultValue = "") String choice, @RequestParam(defaultValue = "") String domain,
                          @RequestParam(defaultValue = "false") boolean keepExisting,
                          Model model, RedirectAttributes redirect) {
-        // "choice" is one of the suggestions, or blank when the operator enters their own domain.
+        // "choice" is the own domain or one of the suggestions, or blank when the operator enters their own domain.
         boolean suggested = !choice.isBlank();
         String normalized = CamouflageDomainChecker.normalize(suggested ? choice : domain);
         if (suggested) {

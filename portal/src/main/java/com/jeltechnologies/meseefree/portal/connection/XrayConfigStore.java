@@ -1,5 +1,6 @@
 package com.jeltechnologies.meseefree.portal.connection;
 
+import com.jeltechnologies.meseefree.portal.config.PortalProperties;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -12,8 +13,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * The parts of xray's config.json the portal may change. xray reads that file only at its own
@@ -36,6 +39,11 @@ public class XrayConfigStore {
     private static final int DEST_PORT = 10443;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private final PortalProperties properties;
+
+    public XrayConfigStore(PortalProperties properties) {
+        this.properties = properties;
+    }
 
     public synchronized Optional<String> readLabel() {
         String email = clientNode(readRoot()).path("email").asString("");
@@ -61,11 +69,15 @@ public class XrayConfigStore {
      * one domain that is the website itself. With more, it's an internal listener that passes each
      * visitor on to the website they asked for, so every domain still shows its own genuine
      * certificate. Visitors asking for anything else end up at the active domain, as usual.
+     *
+     * <p>The operator's own domain leads back to xray, which would loop forever, so it goes straight
+     * to the website container instead.
      */
     public synchronized void writeDomains(List<String> domains) {
         ObjectNode root = readRoot();
         ObjectNode reality = realitySettings(root);
         String active = domains.getFirst();
+        Set<String> own = ownDomains(root);
 
         ArrayNode serverNames = reality.putArray("serverNames");
         domains.forEach(serverNames::add);
@@ -79,7 +91,7 @@ public class XrayConfigStore {
         removeIf(rules, "outboundTag");
 
         if (domains.size() == 1) {
-            reality.put("dest", active + ":443");
+            reality.put("dest", websiteAddress(active, own));
         } else {
             reality.put("dest", "127.0.0.1:" + DEST_PORT);
 
@@ -94,7 +106,7 @@ public class XrayConfigStore {
             for (String domain : domains) {
                 String tag = DEST_TAG + "-" + domain;
                 ObjectNode outbound = outbounds.addObject().put("protocol", "freedom").put("tag", tag);
-                outbound.putObject("settings").put("redirect", domain + ":443");
+                outbound.putObject("settings").put("redirect", websiteAddress(domain, own));
                 if (!domain.equals(active)) {
                     ObjectNode rule = rules.insertObject(position++);
                     rule.put("type", "field").put("outboundTag", tag);
@@ -107,6 +119,34 @@ public class XrayConfigStore {
             rule.putArray("inboundTag").add(DEST_TAG);
         }
         writeRoot(root);
+    }
+
+    private String websiteAddress(String domain, Set<String> own) {
+        return own.contains(domain) ? properties.ownWebsite() : domain + ":443";
+    }
+
+    /**
+     * DOMAIN, plus domains already sent to our own website: after changing DOMAIN in .env, the
+     * previous one may still be accepted and still points at this server.
+     */
+    private Set<String> ownDomains(ObjectNode root) {
+        Set<String> own = new HashSet<>();
+        properties.ownWebsiteDomain().ifPresent(own::add);
+        String address = properties.ownWebsite();
+        if (address == null || address.isEmpty()) {
+            return own;
+        }
+        ObjectNode reality = realitySettings(root);
+        if (address.equals(reality.path("dest").asString(""))) {
+            reality.path("serverNames").forEach(name -> own.add(name.asString()));
+        }
+        for (JsonNode outbound : root.path("outbounds")) {
+            String tag = outbound.path("tag").asString("");
+            if (tag.startsWith(DEST_TAG + "-") && address.equals(outbound.path("settings").path("redirect").asString(""))) {
+                own.add(tag.substring(DEST_TAG.length() + 1));
+            }
+        }
+        return own;
     }
 
     private static void removeIf(ArrayNode nodes, String field) {

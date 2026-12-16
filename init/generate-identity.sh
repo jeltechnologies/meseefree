@@ -21,8 +21,14 @@ else
   UUID=$(cat /proc/sys/kernel/random/uuid)
   SHORT_ID=$(openssl rand -hex 8)
 
-  # Camouflage domain: the operator's choice, else the scanner's best candidate, else the fallback.
+  # Camouflage domain: SNI_DOMAIN, else the operator's own DOMAIN (served by the website container,
+  # whose address compose passes in OWN_WEBSITE), else the scanner's best candidate, else the fallback.
   SNI_DOMAIN=${SNI_DOMAIN:-}
+  OWN_DOMAIN=
+  if [ -n "${OWN_WEBSITE:-}" ]; then
+    OWN_DOMAIN=$(echo "${DOMAIN:-}" | tr 'A-Z' 'a-z')
+  fi
+  SNI_DOMAIN=${SNI_DOMAIN:-$OWN_DOMAIN}
   if [ -z "$SNI_DOMAIN" ] && [ -s "$CANDIDATES_FILE" ]; then
     SNI_DOMAIN=$(head -n1 "$CANDIDATES_FILE" | cut -f1)
   fi
@@ -30,6 +36,12 @@ else
     SNI_DOMAIN=$FALLBACK_SNI_DOMAIN
     echo "WARNING: no camouflage domain found near this server, using $SNI_DOMAIN. It works, but may" >&2
     echo "WARNING: make it easier for the GFW to block this server. You can change it in the portal." >&2
+  fi
+
+  # Our own domain leads back to xray itself, so that one has to go straight to the website.
+  DEST=$SNI_DOMAIN:443
+  if [ "$SNI_DOMAIN" = "$OWN_DOMAIN" ]; then
+    DEST=$OWN_WEBSITE
   fi
 
   KEYPAIR=$(xray x25519)
@@ -47,10 +59,11 @@ else
     --arg uuid "$UUID" \
     --arg sid "$SHORT_ID" \
     --arg sni "$SNI_DOMAIN" \
+    --arg dest "$DEST" \
     --arg pk  "$PRIVATE_KEY" \
     '.inbounds[0].settings.clients[0].id = $uuid
      | .inbounds[0].streamSettings.realitySettings.serverNames = [$sni]
-     | .inbounds[0].streamSettings.realitySettings.dest = ($sni + ":443")
+     | .inbounds[0].streamSettings.realitySettings.dest = $dest
      | .inbounds[0].streamSettings.realitySettings.shortIds = [$sid]
      | .inbounds[0].streamSettings.realitySettings.privateKey = $pk' \
     "$CONFIG_FILE" > "$TMP"

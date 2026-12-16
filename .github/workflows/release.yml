@@ -24,6 +24,8 @@ jobs:
             context: ./init
           - image: scanner
             context: ./scanner
+          - image: website
+            context: ./website
     steps:
       - name: Checkout
         uses: actions/checkout@v4

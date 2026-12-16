@@ -1,6 +1,7 @@
 package com.jeltechnologies.meseefree.portal.security;
 
 import com.jeltechnologies.meseefree.portal.config.AcmeProperties;
+import com.jeltechnologies.meseefree.portal.config.PortalProperties;
 import com.jeltechnologies.meseefree.portal.tls.AcmeChallengeController;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -20,9 +21,12 @@ public class PortalAuthFilter extends HttpFilter {
     public static final String ACCOUNT_PATH = "/account";
 
     private final AcmeProperties acmeProperties;
+    private final PortalProperties portalProperties;
     private final PortalCredentials credentials;
 
-    public PortalAuthFilter(AcmeProperties acmeProperties, PortalCredentials credentials) {
+    public PortalAuthFilter(AcmeProperties acmeProperties, PortalProperties portalProperties,
+                            PortalCredentials credentials) {
+        this.portalProperties = portalProperties;
         this.acmeProperties = acmeProperties;
         this.credentials = credentials;
     }
@@ -39,7 +43,13 @@ public class PortalAuthFilter extends HttpFilter {
         // The plain-HTTP connector exists only to answer ACME challenges — never let it serve
         // real portal content or accept credentials over cleartext HTTP.
         if (req.getLocalPort() == acmeProperties.httpPort()) {
-            res.setStatus(HttpServletResponse.SC_NOT_FOUND);
+            if (portalProperties.ownWebsiteDomain().isPresent()) {
+                // Like any ordinary website: send http:// visitors to our public website on 443.
+                res.setStatus(HttpServletResponse.SC_MOVED_PERMANENTLY);
+                res.setHeader("Location", "https://" + portalProperties.ownWebsiteDomain().get() + "/");
+            } else {
+                res.setStatus(HttpServletResponse.SC_NOT_FOUND);
+            }
             return;
         }
 

@@ -11,18 +11,19 @@ host; the portal also publishes port 80, used solely for Let's Encrypt's ACME HT
 ```
 scanner (Alpine + RealiTLScanner, ./scanner) — one-shot, finds nearby camouflage domains on first start
 init (teddysun/xray base, ./init) — one-shot init container, generates client identity + REALITY keypair on first start
+website (nginx, ./website) — welcome page on the operator's own DOMAIN, only reachable through xray
 xray  (teddysun/xray)  — VLESS+REALITY proxy server, config-driven, port 443
 portal (Spring Boot 4.1 / Java 21, ./portal) — status page + JSON/QR endpoints for the VLESS link, port 8080 internally, published on 16810
 ```
 
-All four are wired together in `docker-compose.yaml`. There is no test suite or linter in this repo.
+All five are wired together in `docker-compose.yaml`. There is no test suite or linter in this repo.
 `portal` is a Maven project (the only build tooling here); `init`'s `generate-identity.sh` and
 `scanner`'s `find-sni.sh` are plain shell scripts.
 
 ## Releases
 
 Pushing a `v*.*.*` tag triggers `.github/workflows/release.yml`, which builds and pushes the `portal`,
-`init` and `scanner` images to GHCR (`ghcr.io/<owner>/<repo>-<image>`, tagged with
+`init`, `scanner` and `website` images to GHCR (`ghcr.io/<owner>/<repo>-<image>`, tagged with
 both the version and `latest`) and creates a GitHub Release with auto-generated notes. `xray` is not
 built here — it stays the upstream `teddysun/xray:latest` image.
 
@@ -99,7 +100,7 @@ XRAY_PORT=443 PORTAL_USER_NAME=admin PORTAL_PASSWORD=changeme java -jar target/p
   (`init/generate-identity.sh`, image built `FROM teddysun/xray` so the real `xray` binary is
   available) runs once before `xray`/`portal` start: if `data/config.json` doesn't exist yet it's copied
   from the baked-in template, then (unless `identity.env` already exists) it generates a UUID, a random
-  16-hex-char short ID, an SNI domain (`SNI_DOMAIN` from `.env` if set, else the scanner's best candidate,
+  16-hex-char short ID, an SNI domain (`SNI_DOMAIN` from `.env` if set, else `DOMAIN`, else the scanner's best candidate,
   else `swcdn.apple.com` with a warning — see "Camouflage domain" below), and a REALITY keypair via `xray x25519` (output parsed from its `PrivateKey:` / `Password (PublicKey):`
   lines — reparse both if a future `xray` version changes that wording). All of these are patched into
   `config.json` via `jq` and written to `identity.env` (including `PUBLIC_KEY`) as the "already
@@ -237,11 +238,21 @@ XRAY_PORT=443 PORTAL_USER_NAME=admin PORTAL_PASSWORD=changeme java -jar target/p
     disguise. `scanner/find-sni.sh` scans the 512 nearest addresses, keeps names that really resolve to
     the scanned IP with a valid cert, TLS 1.3, X25519 and HTTP/2 (this drops neighbours that are REALITY
     servers showing e.g. Apple's cert), scores them for expected stability (domain age via RDAP, Tranco
-    rank, organisation certificate, real home page) and writes `data/sni-candidates.tsv`. Address count
+    rank, organisation certificate, real home page; institutions gain, the 10k most famous sites lose points) and writes `data/sni-candidates.tsv`. Address count
     and thread count are deliberately low — scanning can get a VPS flagged for abuse; don't raise them
     or make it repeat. It is skipped if `identity.env` or the candidates file exists or `SNI_DOMAIN` is
-    set (`--force` overrides), and must always exit 0 because `init` waits for it. To test without
+    set (`--force` overrides), and must exit 0 even when it finds nothing because `init` waits for it.
+    The one deliberate exit 1: on first start, `DOMAIN` not resolving to this server (same idea as
+    SelfieProxy's check-prerequisites). Never on later starts — a DNS hiccup must not stop the VPN. To test without
     scanning, point `SCAN_COMMAND` at a script printing `ip name` lines and set `PUBLIC_IP`.
+  - **Own domain ("steal oneself", the default when `DOMAIN` is set)**: the `website` container serves
+    `DOMAIN` with the portal's Let's Encrypt cert (`data/tls/active.*`, polled for renewal), or a
+    self-signed one *for that name* until it exists — never the portal's own `CN=xray-portal` cert, which
+    would expose the server. `DOMAIN` resolves to xray itself, so its REALITY `dest` must be
+    `website:443` (`OWN_WEBSITE`), never `<DOMAIN>:443`, which would loop. `XrayConfigStore#ownDomains`
+    also keeps earlier `DOMAIN` values on that address. The login form is a dummy: nothing is stored or
+    logged. `data/website/index.html` replaces the default page. With an own website, the plain-HTTP port
+    redirects to `https://<DOMAIN>/` instead of returning 404.
   - **Source of truth after first start** is `serverNames` in `config.json`: first entry = active domain
     (used in the VLESS link), others = earlier domains kept for existing clients. `SNI_DOMAIN` in
     `identity.env` is only the initial value.

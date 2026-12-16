@@ -3,8 +3,9 @@
 # ranks them by how likely they are to stay online. Writes the best ones to sni-candidates.tsv:
 #   domain <TAB> score <TAB> ip <TAB> reasons        (best first)
 #
-# Runs once, before `init` on the very first start. Never fails: `init` waits for this container
-# to succeed, and falls back to a default domain when there are no candidates.
+# Runs once, before `init` on the very first start. `init` waits for this container to succeed, so
+# finding nothing is not a failure: there is a default domain. The one thing that does stop the
+# first start is a DOMAIN that doesn't point at this server, see check_own_domain().
 #
 #   docker compose run --rm scanner --force     scan again on an existing installation
 set -u
@@ -24,12 +25,14 @@ MAX_RESULTS=10
 SCAN_COMMAND=${SCAN_COMMAND:-scan_nearby}
 CURL_OPTS=${CURL_OPTS:-}
 
-# Names Xray itself warns about (they get the server's IP blocked by the GFW).
-FLAGGED='apple|icloud|microsoft|\.(ru|ir|cn)$'
+# Names Xray itself warns about, plus Google: censors know which addresses big tech really uses.
+FLAGGED='apple|icloud|microsoft|google|\.(ru|ir|cn)$'
 # Other people's proxies.
 PROXIES='vpn|proxy|v2ray|xray|vless|vmess|trojan|reality|hiddify|shadowsocks|wireguard|marzban|singbox|sing-box|tunnel'
 # Dynamic DNS, free TLDs and hosting providers' automatic hostnames: not stable websites.
 THROWAWAY='\.(tk|ml|ga|cf|gq|local|localhost|internal|lan|test|example|invalid)$|(^|\.)(duckdns\.org|ddns\.net|no-ip\.(org|com|biz)|hopto\.org|zapto\.org|sytes\.net|dynu\.(net|com)|freeddns\.org|mooo\.com|nip\.io|sslip\.io|vultrusercontent\.com|linodeusercontent\.com|googleusercontent\.com|amazonaws\.com|contaboserver\.net|your-server\.de|ondigitalocean\.app)$'
+# Low-profile, trustworthy and rarely blocked.
+INSTITUTIONS='\.(edu|gov)$|\.(edu|ac|gov)\.[a-z]+$|univ|college|librar|museum|touris'
 DEFAULT_PAGES='Welcome to nginx|Apache2? .*Default Page|It works!|IIS Windows|Test Page for|Index of /|Plesk|cPanel|Site not found|Domain parked|domain is for sale|CyberPanel|Welcome to CentOS'
 
 log() { echo "[scanner] $*"; }
@@ -108,10 +111,14 @@ verify() {
       | openssl x509 -noout -subject -nameopt sep_multiline 2>/dev/null | grep -q '^ *O='; then
     score=$((score + 15)) reasons="$reasons, company certificate"
   fi
+  if echo "$domain" | grep -Eq "$INSTITUTIONS"; then
+    score=$((score + 15)) reasons="$reasons, public institution"
+  fi
   echo "$ip $domain $score $reasons"
 }
 
-# Adds points for sites in the Tranco top 1 million.
+# Adds points for sites in the Tranco top 1 million: real visitors, so probably maintained. The most
+# famous ones lose points instead, because censors can know where those are really hosted.
 add_popularity() {
   if curl $CURL_OPTS -sfL --connect-timeout 5 --max-time 60 -o "$WORK/top.zip" https://tranco-list.eu/top-1m.csv.zip \
       && unzip -p "$WORK/top.zip" 2>/dev/null | tr -d '\r' > "$WORK/top.csv" && [ -s "$WORK/top.csv" ]; then :; else
@@ -121,8 +128,11 @@ add_popularity() {
   while read -r ip domain score reasons; do
     rank=$(awk -F, -v d="$(registered_domain "$domain")" '$2 == d { print $1; exit }' "$WORK/top.csv")
     if [ -n "$rank" ]; then
-      if [ "$rank" -le 100000 ]; then score=$((score + 25)); else score=$((score + 15)); fi
-      reasons="$reasons, popularity rank $rank"
+      if [ "$rank" -le 10000 ]; then
+        score=$((score - 20)) reasons="$reasons, very well known (rank $rank)"
+      else
+        score=$((score + 15)) reasons="$reasons, popularity rank $rank"
+      fi
     fi
     echo "$ip $domain $score $reasons"
   done
@@ -154,16 +164,39 @@ add_age() {
 # Highest score first; -s keeps the nearest-first order for equal scores.
 by_score() { sort -s -k3,3nr; }
 
+# With DOMAIN set, that domain becomes the camouflage and the address in every QR code, so nothing
+# works until it points here. Better to stop now than to hand out connections that fail.
+check_own_domain() {
+  domain=$(echo "$DOMAIN" | tr 'A-Z' 'a-z')
+  addresses=$(getent ahostsv4 "$domain" 2>/dev/null | awk '{print $1}' | sort -u | tr '\n' ' ')
+  case " $addresses" in
+    *" $public_ip "*) log "OK: $domain points to this server ($public_ip)."; return ;;
+  esac
+  log "=============================================================================="
+  log "ERROR: $domain does not point to this server."
+  log "  This server's address: $public_ip"
+  log "  $domain points to: ${addresses:-nothing, it has no DNS A record}"
+  log "Set the DNS A record of $domain to $public_ip, without a proxy or CDN in"
+  log "between. DNS changes can take a while. Then run: docker compose up -d"
+  log "To continue without your own domain, make DOMAIN empty in .env."
+  log "=============================================================================="
+  exit 1
+}
+
 main() {
   if [ "${1:-}" != "--force" ]; then
     if [ -f "$IDENTITY_FILE" ]; then log "Already set up, no scan needed."; return; fi
     if [ -n "${SNI_DOMAIN:-}" ]; then log "SNI_DOMAIN is set to $SNI_DOMAIN, no scan needed."; return; fi
-    if [ -f "$CANDIDATES_FILE" ]; then log "Already scanned, not scanning again."; return; fi
   fi
 
   public_ip=${PUBLIC_IP:-$(curl -4 -sf --max-time 10 https://api.ipify.org)}
   if ! echo "$public_ip" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
     log "Could not determine the public IP address, skipping the scan."; return
+  fi
+
+  if [ "${1:-}" != "--force" ]; then
+    if [ -n "${DOMAIN:-}" ]; then check_own_domain; fi
+    if [ -f "$CANDIDATES_FILE" ]; then log "Already scanned, not scanning again."; return; fi
   fi
 
   log "Looking for camouflage websites near $public_ip. This takes a few minutes, only once."
