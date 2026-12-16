@@ -105,9 +105,6 @@
   .ok{background:#ECFDF5;border:1px solid #A7F3D0;border-radius:8px;padding:10px 12px}
   .ok p{margin:0}
   .warn{background:#FFFBEB;border:1px solid #FDE68A;border-radius:8px;padding:10px 12px}
-  .check{display:flex;gap:8px;align-items:flex-start;margin:0 0 6px;font-size:.85rem;font-weight:600;
-    letter-spacing:0;text-transform:none;color:var(--ink)}
-  .check input{margin:2px 0 0}
   fieldset{border:1px solid var(--line);border-radius:10px;margin:0 0 16px;padding:8px 14px 12px;min-width:0}
   legend{font-size:.85rem;font-weight:600;padding:0 6px;margin-left:-6px}
   legend span{color:var(--label);font-weight:400}
@@ -119,7 +116,7 @@
   .choice input{margin:2px 0 0;flex:none}
   .choice span{overflow-wrap:anywhere}
   .choice small{display:block;color:var(--label);font-size:.75rem}
-  .choice.in-use{color:var(--label);cursor:default}
+  .scan-note{margin-top:8px!important}
   ul{list-style:none;margin:0;padding:0}
   li{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:8px 0;border-top:1px solid var(--line)}
   li span{font-size:.85rem;overflow-wrap:anywhere}
@@ -134,8 +131,7 @@
 
   <div class="ok" role="status" th:if="${changed}">
     <p><b>Changed.</b>
-      <th:block th:if="${keptExisting}">Devices that are already set up keep working. New devices get the new website from the QR code.</th:block>
-      <th:block th:unless="${keptExisting}">Every device must now scan the new <a href="/">QR code</a>.</th:block></p>
+Devices that are already set up keep working. New devices get the new website from the QR code.</p>
   </div>
   <div class="ok" role="status" th:if="${removed}">
     <p><b th:text="${removed}">old.example.com</b> was removed. Devices that still used it must scan the <a href="/">QR code</a> again.</p>
@@ -156,28 +152,39 @@
       <legend>1. Use your own domain <span lang="zh">(偷自己 / Steal Oneself)</span></legend>
       <p class="note">The most stable choice. Visitors see a simple welcome page on your own server, and the domain
         really belongs to this address.</p>
-      <label class="choice" th:if="${ownDomain}" th:classappend="${ownDomain == active} ? 'in-use'">
-        <input type="radio" name="choice" th:value="${ownDomain}" th:disabled="${ownDomain == active}"
+      <label class="choice" th:if="${ownDomain}">
+        <input type="radio" name="choice" th:value="${ownDomain}"
                th:checked="${ownDomain == selected}"/>
         <span><th:block th:text="${ownDomain}">example.com</th:block><b th:if="${ownDomain == active}"> (in use)</b>
           <small class="problem" th:if="${ownProblem}" th:text="${ownProblem}">No certificate yet.</small></span>
       </label>
-      <p class="note" th:unless="${ownDomain}">To use this, point a domain to this server, set it as <code>DOMAIN</code> in
-        <code>.env</code> and run <code>docker compose up -d</code>.</p>
+      <p class="note" th:if="${ownDomain == null and !websiteMissing}">To use this, point a domain to this server, set it as
+        <code>DOMAIN</code> in <code>.env</code> and run <code>docker compose up -d</code>.</p>
+      <p class="note" th:if="${websiteMissing}">Your <code>docker-compose.yaml</code> is too old for this. Download the new one
+        and run <code>docker compose up -d</code>.</p>
     </fieldset>
 
     <fieldset>
       <legend>2. <th:block th:text="${inUnitedStates} ? 'Niche US domains' : 'Niche domains nearby'">Niche US domains</th:block>
         <span lang="zh">(偷邻居 / Stealing Neighbors)</span></legend>
       <p class="note" th:unless="${#lists.isEmpty(candidates)}">Lesser-known websites found near your server, best ones first.</p>
-      <p class="note" th:if="${#lists.isEmpty(candidates)}">None found yet. To look for them, run
-        <code>docker compose run --rm scanner --force</code> on your server.</p>
-      <label class="choice" th:each="c : ${candidates}" th:classappend="${c.domain == active} ? 'in-use'">
-        <input type="radio" name="choice" th:value="${c.domain}" th:disabled="${c.domain == active}"
+      <label class="choice" th:each="c : ${candidates}">
+        <input type="radio" name="choice" th:value="${c.domain}"
                th:checked="${c.domain == selected}"/>
         <span><th:block th:text="${c.domain}">www.example.org</th:block><b th:if="${c.domain == active}"> (in use)</b>
           <small th:text="${c.reasons}">real website</small></span>
       </label>
+      <p class="note" role="status" th:if="${scanning}">Searching near your server. This takes a few minutes; the results
+        appear here by themselves.</p>
+      <th:block th:unless="${scanning}">
+        <p class="note" th:if="${scanned and #lists.isEmpty(candidates)}">The last search found no suitable websites.</p>
+        <th:block th:if="${canScan}">
+          <button class="small" type="submit" form="scan" th:text="${scanned} ? 'Search again' : 'Search nearby websites'">Search</button>
+          <p class="note scan-note">Connects once to each of the 512 addresses nearest to your server. Some hosting providers
+            don't allow scanning, so check that first.</p>
+        </th:block>
+        <p class="note" th:unless="${canScan}">To search, run <code>docker compose run --rm scanner --force</code> on your server.</p>
+      </th:block>
     </fieldset>
 
     <fieldset>
@@ -190,12 +197,11 @@
              aria-label="Website" spellcheck="false" placeholder="www.example.com" th:value="${entered}"/>
     </fieldset>
 
-    <label class="check"><input type="checkbox" name="keepExisting" value="true" id="keep"
-           th:checked="${keepExisting == null or keepExisting}"/> Keep existing devices working</label>
-    <p class="note">Leave this on and nobody has to do anything: the server accepts both the old and the new website.
-      Turn it off if the old website is blocked or went offline. Every device then stops working until it scans the new QR code.</p>
+    <p class="note">Devices that are already set up keep working.</p>
     <button type="submit">Check and change</button>
   </form>
+
+  <form id="scan" method="post" action="/camouflage/scan"></form>
 
   <th:block th:unless="${#lists.isEmpty(earlier)}">
     <h2>Earlier websites still accepted</h2>
@@ -215,6 +221,12 @@
   <a class="cancel" href="/">Back</a>
 </main>
 
+<script th:if="${scanning}">
+  // Show the results when the search is done, unless the user is typing.
+  setInterval(function(){
+    if (document.activeElement !== document.getElementById('domain')) location.replace('/camouflage');
+  }, 10000);
+</script>
 <script>
   // Typing a website selects option 3.
   document.getElementById('domain').addEventListener('input', function(){

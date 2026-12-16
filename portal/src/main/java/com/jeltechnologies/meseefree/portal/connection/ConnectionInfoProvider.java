@@ -87,13 +87,11 @@ public class ConnectionInfoProvider {
         return domains.isEmpty() ? List.of(identity.sniDomain()) : domains;
     }
 
-    /** New links use {@code domain}. Without {@code keepExisting}, links with earlier domains stop working. */
-    public synchronized void changeCamouflageDomain(String domain, boolean keepExisting) {
+    /** New links use {@code domain}. Earlier domains stay accepted, so existing clients keep working. */
+    public synchronized void changeCamouflageDomain(String domain) {
         List<String> domains = new ArrayList<>();
         domains.add(domain);
-        if (keepExisting) {
-            camouflageDomains().stream().filter(d -> !d.equals(domain)).forEach(domains::add);
-        }
+        camouflageDomains().stream().filter(d -> !d.equals(domain)).forEach(domains::add);
         saveCamouflageDomains(domains);
     }
 

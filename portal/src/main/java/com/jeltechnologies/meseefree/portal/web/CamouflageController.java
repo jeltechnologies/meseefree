@@ -45,10 +45,23 @@ public class CamouflageController {
         model.addAttribute("active", domains.getFirst());
         model.addAttribute("activeFlagged", CamouflageDomainChecker.flagged(domains.getFirst()));
         model.addAttribute("earlier", domains.subList(1, domains.size()));
-        model.addAttribute("ownDomain", properties.ownWebsiteDomain().orElse(null));
+        String ownDomain = properties.ownWebsiteDomain().orElse(null);
+        model.addAttribute("ownDomain", ownDomain);
+        // DOMAIN is set, but docker-compose.yaml predates the website container.
+        model.addAttribute("websiteMissing", ownDomain == null && properties.domainConfigured());
         model.addAttribute("ownProblem", checker.ownWebsiteProblem().orElse(null));
         model.addAttribute("inUnitedStates", "United States".equals(connectionInfoProvider.connectionInfo().country()));
-        model.addAttribute("candidates", candidates.list());
+        List<CamouflageCandidates.Candidate> found = candidates.list();
+        model.addAttribute("candidates", found);
+        model.addAttribute("scanned", candidates.scanned());
+        model.addAttribute("scanning", candidates.scanning());
+        model.addAttribute("canScan", candidates.canScan());
+        if (!model.containsAttribute("selected") && !model.containsAttribute("entered")) {
+            // Start with the current website selected, under whichever method it belongs to.
+            String active = domains.getFirst();
+            boolean listed = active.equals(ownDomain) || found.stream().anyMatch(c -> c.domain().equals(active));
+            model.addAttribute(listed ? "selected" : "entered", active);
+        }
         model.addAttribute("applied", model.containsAttribute("changed") || model.containsAttribute("removed"));
         model.addAttribute("autoRestart", xrayRestarter.automatic());
         return "camouflage";
@@ -56,7 +69,6 @@ public class CamouflageController {
 
     @PostMapping("/camouflage")
     public String change(@RequestParam(defaultValue = "") String choice, @RequestParam(defaultValue = "") String domain,
-                         @RequestParam(defaultValue = "false") boolean keepExisting,
                          Model model, RedirectAttributes redirect) {
         // "choice" is the own domain or one of the suggestions, or blank when the operator enters their own domain.
         boolean suggested = !choice.isBlank();
@@ -64,16 +76,18 @@ public class CamouflageController {
         if (suggested) {
             model.addAttribute("selected", normalized);
         }
+        if (normalized.equals(connectionInfoProvider.camouflageDomains().getFirst())) {
+            return "redirect:/camouflage"; // already in use
+        }
         try {
             checker.check(normalized);
-            connectionInfoProvider.changeCamouflageDomain(normalized, keepExisting);
+            connectionInfoProvider.changeCamouflageDomain(normalized);
         } catch (IllegalArgumentException e) {
-            return error(e.getMessage(), normalized, keepExisting, model);
+            return error(e.getMessage(), normalized, model);
         } catch (UncheckedIOException e) {
-            return saveError(e, normalized, keepExisting, model);
+            return saveError(e, normalized, model);
         }
         redirect.addFlashAttribute("changed", true);
-        redirect.addFlashAttribute("keptExisting", keepExisting);
         return "redirect:/camouflage";
     }
 
@@ -82,24 +96,33 @@ public class CamouflageController {
         try {
             connectionInfoProvider.removeCamouflageDomain(domain);
         } catch (UncheckedIOException e) {
-            return saveError(e, "", true, model);
+            return saveError(e, "", model);
         }
         redirect.addFlashAttribute("removed", domain);
         return "redirect:/camouflage";
     }
 
-    private String saveError(UncheckedIOException e, String domain, boolean keepExisting, Model model) {
-        log.error("Could not save the camouflage domain", e);
-        return error("Could not save the change: " + e.getCause().getMessage()
-                + ". Check the volumes in docker-compose.yaml.", domain, keepExisting, model);
+    @PostMapping("/camouflage/scan")
+    public String scan(Model model) {
+        try {
+            candidates.requestScan();
+        } catch (UncheckedIOException e) {
+            return saveError(e, "", model);
+        }
+        return "redirect:/camouflage";
     }
 
-    private String error(String message, String domain, boolean keepExisting, Model model) {
+    private String saveError(UncheckedIOException e, String domain, Model model) {
+        log.error("Could not save the camouflage domain", e);
+        return error("Could not save the change: " + e.getCause().getMessage()
+                + ". Check the volumes in docker-compose.yaml.", domain, model);
+    }
+
+    private String error(String message, String domain, Model model) {
         model.addAttribute("error", message);
         if (!model.containsAttribute("selected")) {
             model.addAttribute("entered", domain);
         }
-        model.addAttribute("keepExisting", keepExisting);
         return form(model);
     }
 }

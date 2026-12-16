@@ -7,7 +7,7 @@ import java.util.Optional;
 
 @ConfigurationProperties
 public record PortalProperties(String xrayPort, String portalPort, String portalUserName, String portalPassword, String domain,
-                               boolean xrayAutoRestart, String ownWebsite) {
+                               boolean xrayAutoRestart, String ownWebsite, boolean scanOnRequest) {
 
     /**
      * Whether the bootstrap credentials from .env are set. They're only honored until the operator

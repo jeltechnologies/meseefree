@@ -100,10 +100,11 @@ Setup can be done within 15 minutes.
    On first start, the stack automatically generates a unique client identity, REALITY keypair, and
    TLS certificate — no manual configuration required beyond the portal credentials above.
 
-   The first start takes a few minutes longer, because it looks for websites near your server that your
-   connection can be disguised as. To do so it makes one ordinary HTTPS connection to each of the 512
-   nearest addresses, once. Some hosting providers don't allow scanning, however small; if yours
-   doesn't, set `SNI_DOMAIN` in `.env` to a website of your choice first and the scan is skipped.
+   Without a `DOMAIN`, the first start takes a few minutes longer, because it looks for websites near
+   your server that your connection can be disguised as. To do so it makes one ordinary HTTPS connection
+   to each of the 512 nearest addresses, once. Some hosting providers don't allow scanning, however
+   small; if yours doesn't, set `SNI_DOMAIN` in `.env` to a website of your choice first and the scan is
+   skipped.
 
 9. **Open the portal** at `https://<DOMAIN or VPS_IP>:16810`. Log in with the credentials from
    step 5, then choose your own username and password.
@@ -130,11 +131,13 @@ to choose another:
    page instead of the default welcome page, put an `index.html` in `data/website` and run
    `docker compose restart website`. A page of your own is also harder to recognize, because the
    default one is the same for everybody.
-2. **Niche domains nearby** (偷邻居, "steal neighbors"): lesser-known websites found near your server.
+2. **Niche domains nearby** (偷邻居, "steal neighbors"): lesser-known websites near your server. Press
+   **Search nearby websites** to find them. This does the scan described in step 8, so check first that
+   your hosting provider allows it.
 3. **A different domain** that you enter yourself.
 
 The portal checks that the new one is suitable before using it.
 
-Leave **Keep existing devices working** on and nobody has to do anything: your server accepts both
-the old and the new website. Once every device has scanned the new QR code, you can remove the old one.
-An old website that gets blocked or goes offline stops working for the devices that still use it.
+Devices that are already set up keep working: your server accepts both the old and the new website.
+Once every device has scanned the new QR code, you can remove the old one. An old website that gets
+blocked or goes offline stops working for the devices that still use it.

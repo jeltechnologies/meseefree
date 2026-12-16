@@ -62,7 +62,8 @@ public class CamouflageDomainChecker {
             throw new IllegalArgumentException("That is not a valid domain name.");
         }
         if (properties.ownWebsiteDomain().filter(domain::equals).isPresent()) {
-            checkOwnWebsite(domain);
+            // A missing certificate is only temporary and REALITY works without, so that's no obstacle.
+            ownWebsiteAddress(domain);
             return;
         }
         List<InetAddress> addresses = resolve(domain);
@@ -75,33 +76,34 @@ public class CamouflageDomainChecker {
         handshake(domain, addresses.getFirst());
     }
 
-    private void checkOwnWebsite(String domain) {
+    /** Where our own website runs. Also checks that the domain points to this server. */
+    private InetAddress ownWebsiteAddress(String domain) {
         if (!domainDnsCheckService.resolvesToThisServer(domain)) {
             throw new IllegalArgumentException(domain + " does not point to this server. Set its DNS A record to "
                     + connectionInfoProvider.publicIp() + ".");
         }
-        InetAddress website;
         try {
-            website = InetAddress.getByName(properties.ownWebsite().replaceFirst(":.*", ""));
+            return InetAddress.getByName(properties.ownWebsite().replaceFirst(":.*", ""));
         } catch (UnknownHostException e) {
             throw new IllegalArgumentException("The website container is not running. Run: docker compose up -d");
-        }
-        try {
-            handshake(domain, website);
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException(domain + " has no trusted certificate yet. That can take a few minutes "
-                    + "after the first start, and needs port 80 of this server to be reachable from the internet.");
         }
     }
 
     /** What is currently wrong with the operator's own website, for display. Empty when it's fine. */
     public Optional<String> ownWebsiteProblem() {
         return properties.ownWebsiteDomain().flatMap(domain -> {
+            InetAddress website;
             try {
-                checkOwnWebsite(domain);
-                return Optional.empty();
+                website = ownWebsiteAddress(domain);
             } catch (IllegalArgumentException e) {
                 return Optional.of(e.getMessage());
+            }
+            try {
+                handshake(domain, website);
+                return Optional.empty();
+            } catch (IllegalArgumentException e) {
+                return Optional.of("You can use this domain, but it has no trusted certificate yet. That can take a few "
+                        + "minutes after the first start, and needs port 80 of this server to be reachable.");
             }
         });
     }

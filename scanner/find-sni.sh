@@ -7,12 +7,16 @@
 # finding nothing is not a failure: there is a default domain. The one thing that does stop the
 # first start is a DOMAIN that doesn't point at this server, see check_own_domain().
 #
-#   docker compose run --rm scanner --force     scan again on an existing installation
+#   --force    scan now, whatever the settings
+#   --watch    keep running, and scan whenever the portal asks for it
 set -u
 
 DATA_DIR=${DATA_DIR:-/etc/xray}
 IDENTITY_FILE=$DATA_DIR/identity.env
 CANDIDATES_FILE=$DATA_DIR/sni-candidates.tsv
+# The portal puts a new id in the request file; we copy it to the done file when finished.
+REQUEST_FILE=$DATA_DIR/tls/scan-request
+DONE_FILE=$DATA_DIR/sni-scan-done
 
 # Deliberately small and slow: some providers treat port scanning as abuse.
 ADDRESSES_PER_SIDE=256
@@ -186,7 +190,7 @@ check_own_domain() {
 main() {
   if [ "${1:-}" != "--force" ]; then
     if [ -f "$IDENTITY_FILE" ]; then log "Already set up, no scan needed."; return; fi
-    if [ -n "${SNI_DOMAIN:-}" ]; then log "SNI_DOMAIN is set to $SNI_DOMAIN, no scan needed."; return; fi
+    if [ -z "${DOMAIN:-}" ] && [ -n "${SNI_DOMAIN:-}" ]; then log "SNI_DOMAIN is set to $SNI_DOMAIN, no scan needed."; return; fi
   fi
 
   public_ip=${PUBLIC_IP:-$(curl -4 -sf --max-time 10 https://api.ipify.org)}
@@ -195,11 +199,15 @@ main() {
   fi
 
   if [ "${1:-}" != "--force" ]; then
-    if [ -n "${DOMAIN:-}" ]; then check_own_domain; fi
+    if [ -n "${DOMAIN:-}" ]; then
+      check_own_domain
+      log "Using your own domain, no scan needed. You can start one in the portal."
+      return
+    fi
     if [ -f "$CANDIDATES_FILE" ]; then log "Already scanned, not scanning again."; return; fi
   fi
 
-  log "Looking for camouflage websites near $public_ip. This takes a few minutes, only once."
+  log "Looking for camouflage websites near $public_ip. This takes a few minutes."
   "$SCAN_COMMAND" "$public_ip" > "$WORK/found"
   filter_names < "$WORK/found" | head -n "$MAX_VERIFY" > "$WORK/names"
   log "$(wc -l < "$WORK/found") servers found, $(wc -l < "$WORK/names") names to check."
@@ -231,6 +239,24 @@ main() {
     log "No suitable website found nearby."
   fi
 }
+
+watch() {
+  mkdir -p "$DATA_DIR/tls"
+  # Never start scanning just because the container (re)started.
+  cat "$REQUEST_FILE" > "$DONE_FILE" 2>/dev/null
+  trap 'exit 0' TERM INT
+  while :; do
+    sleep 2 &
+    wait $!
+    request=$(cat "$REQUEST_FILE" 2>/dev/null)
+    if [ -n "$request" ] && [ "$request" != "$(cat "$DONE_FILE" 2>/dev/null)" ]; then
+      "$0" --force
+      echo "$request" > "$DONE_FILE"
+    fi
+  done
+}
+
+if [ "${1:-}" = "--watch" ]; then watch; fi
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT

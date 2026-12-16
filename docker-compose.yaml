@@ -8,7 +8,7 @@ networks:
 
 services:
 
-  # ── 0. Camouflage scanner — finds a nearby website to disguise as, once, on first start ──
+  # ── 0. Camouflage scanner — on first start, checks DOMAIN or else finds a nearby website ──
   scanner:
     build:
       context: ./scanner
@@ -17,11 +17,32 @@ services:
     volumes:
       - ./data:/etc/xray
     environment:
-      # Setting this in .env skips the scan, which briefly connects to the 512 addresses
-      # nearest to this server. Some hosting providers don't allow that.
-      SNI_DOMAIN: ${SNI_DOMAIN:-}
-      # Checked on first start: it must point to this server.
+      # Your own domain must point to this server. With it, there is no scan.
       DOMAIN: ${DOMAIN:-}
+      # Without DOMAIN, setting this in .env also skips the scan, which briefly connects to the 512
+      # addresses nearest to this server. Some hosting providers don't allow that.
+      SNI_DOMAIN: ${SNI_DOMAIN:-}
+
+  # ── 0. Scanner on request — runs the same scan when you press the button in the portal ─────
+  scanner-on-request:
+    build:
+      context: ./scanner
+    image: ghcr.io/jeltechnologies/meseefree-scanner:latest
+    container_name: meseefree-scanner-on-request
+    command: ["--watch"]
+    restart: unless-stopped
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    volumes:
+      - ./data:/etc/xray
+    environment:
+      DOMAIN: ${DOMAIN:-}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   # ── 0. Identity generator — creates UUID/shortId/keypair once, on first start ──
   init:
@@ -35,10 +56,10 @@ services:
     volumes:
       - ./data:/etc/xray
     environment:
-      # Camouflage domain, used only on first start. Leave blank to use your own DOMAIN, or the
-      # best one the scanner found if you have none. Change it later in the portal, not here.
-      SNI_DOMAIN: ${SNI_DOMAIN:-}
+      # Camouflage domain, used only on first start: your own DOMAIN, else SNI_DOMAIN, else the
+      # best one the scanner found. Change it later in the portal, not here.
       DOMAIN: ${DOMAIN:-}
+      SNI_DOMAIN: ${SNI_DOMAIN:-}
       OWN_WEBSITE: website:443
 
   # ── 0. Website — the welcome page that visitors of your own DOMAIN see ─────────────────────
@@ -165,6 +186,8 @@ services:
       XRAY_PORT: "${XRAY_PORT:-443}"
       # Tells the portal that the xray service above restarts itself on request.
       XRAY_AUTO_RESTART: "true"
+      # Tells the portal that the scanner-on-request service above is there.
+      SCAN_ON_REQUEST: "true"
       # Where the website service above serves your own DOMAIN.
       OWN_WEBSITE: website:443
       # External port the portal is published on (the "16810" side of the "16810:8080"

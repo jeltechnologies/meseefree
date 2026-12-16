@@ -21,14 +21,14 @@ else
   UUID=$(cat /proc/sys/kernel/random/uuid)
   SHORT_ID=$(openssl rand -hex 8)
 
-  # Camouflage domain: SNI_DOMAIN, else the operator's own DOMAIN (served by the website container,
-  # whose address compose passes in OWN_WEBSITE), else the scanner's best candidate, else the fallback.
-  SNI_DOMAIN=${SNI_DOMAIN:-}
+  # Camouflage domain: the operator's own DOMAIN (served by the website container, whose address
+  # compose passes in OWN_WEBSITE), else SNI_DOMAIN, else the scanner's best candidate, else the
+  # fallback. DOMAIN goes first because older .env files came with SNI_DOMAIN already filled in.
   OWN_DOMAIN=
   if [ -n "${OWN_WEBSITE:-}" ]; then
     OWN_DOMAIN=$(echo "${DOMAIN:-}" | tr 'A-Z' 'a-z')
   fi
-  SNI_DOMAIN=${SNI_DOMAIN:-$OWN_DOMAIN}
+  SNI_DOMAIN=${OWN_DOMAIN:-${SNI_DOMAIN:-}}
   if [ -z "$SNI_DOMAIN" ] && [ -s "$CANDIDATES_FILE" ]; then
     SNI_DOMAIN=$(head -n1 "$CANDIDATES_FILE" | cut -f1)
   fi
