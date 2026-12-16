@@ -8,22 +8,36 @@ networks:
 
 services:
 
-  # ── 0. Identity generator — creates UUID/shortId/SNI once, on first start ──
+  # ── 0. Camouflage scanner — finds a nearby website to disguise as, once, on first start ──
+  scanner:
+    build:
+      context: ./scanner
+    image: ghcr.io/jeltechnologies/meseefree-scanner:latest
+    container_name: meseefree-scanner
+    volumes:
+      - ./data:/etc/xray
+    environment:
+      # Setting this in .env skips the scan, which briefly connects to the 512 addresses
+      # nearest to this server. Some hosting providers don't allow that.
+      SNI_DOMAIN: ${SNI_DOMAIN:-}
+      # Only so the scanner never picks your own domain as the disguise.
+      DOMAIN: ${DOMAIN:-}
+
+  # ── 0. Identity generator — creates UUID/shortId/keypair once, on first start ──
   init:
     build:
       context: ./init
     image: ghcr.io/jeltechnologies/meseefree-init:latest
     container_name: meseefree-init
+    depends_on:
+      scanner:
+        condition: service_completed_successfully
     volumes:
       - ./data:/etc/xray
     environment:
-      # Camouflage domain used only on first start, when the identity is
-      # generated (see the top-level comment above). Set in .env if
-      # swcdn.apple.com isn't a good fit for you — it must be a globally
-      # trusted, unblocked, high-traffic domain your local ISP lets you
-      # reach freely (other options: aspnetcdn.com, www.apple.com,
-      # www.microsoft.com). See .env.example.
-      SNI_DOMAIN: ${SNI_DOMAIN:-swcdn.apple.com}
+      # Camouflage domain, used only on first start. Leave blank to use the best one the
+      # scanner found. Change it later in the portal, not here.
+      SNI_DOMAIN: ${SNI_DOMAIN:-}
 
   # ── 1. Xray core (VLESS+REALITY) ───────────────────────────────────────────
   xray:
@@ -39,6 +53,32 @@ services:
       - "443:443/tcp"
     volumes:
       - ./data:/etc/xray
+    # Runs xray, and restarts it when the portal asks for it (by changing the xray-restart file)
+    # after changing the camouflage domain. The new config is tested first, so a broken one never
+    # takes down a working connection. Exiting makes Docker start the container again.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        marker=/etc/xray/tls/xray-restart
+        seen=$$(cat $$marker 2>/dev/null)
+        /usr/bin/xray run -config /etc/xray/config.json &
+        pid=$$!
+        trap 'kill $$pid; wait $$pid; exit 0' TERM INT
+        while kill -0 $$pid 2>/dev/null; do
+          sleep 2 &
+          wait $$!
+          now=$$(cat $$marker 2>/dev/null)
+          [ "$$now" = "$$seen" ] && continue
+          seen=$$now
+          if /usr/bin/xray run -test -config /etc/xray/config.json; then
+            echo "Configuration changed, restarting xray."
+            kill $$pid
+            wait $$pid
+            exit 0
+          fi
+          echo "New configuration is invalid, keeping the current one running."
+        done
+        wait $$pid
     environment:
       # Makes Go's garbage collector work harder as xray approaches this size, well
       # before mem_limit below is reached.
@@ -79,15 +119,18 @@ services:
       - ./data:/etc/xray:ro
       # More specific mounts override the :ro above for just these paths — identity.env stays
       # read-only, the portal never writes it.
-      # tls/: self-signed cert reuse, to install/renew Let's Encrypt certificates, and your own
-      # portal login (portal-credentials.properties, password hashed — never in plain text).
+      # tls/: self-signed cert reuse, to install/renew Let's Encrypt certificates, your own
+      # portal login (portal-credentials.properties, password hashed — never in plain text), and
+      # the file that asks xray to restart.
       - ./data/tls:/etc/xray/tls
-      # config.json: lets the portal persist a renamed connection label into the xray client's
-      # "email" field (see ConnectionInfoProvider/XrayClientLabelStore) so it survives an xray
-      # restart. depends_on below guarantees init has already created this file before portal starts.
+      # config.json: lets the portal change the camouflage domain, and persist a renamed
+      # connection label into the xray client's "email" field (see XrayConfigStore). depends_on
+      # below guarantees init has already created this file before portal starts.
       - ./data/config.json:/etc/xray/config.json
     environment:
       XRAY_PORT: "${XRAY_PORT:-443}"
+      # Tells the portal that the xray service above restarts itself on request.
+      XRAY_AUTO_RESTART: "true"
       # External port the portal is published on (the "16810" side of the "16810:8080"
       # mapping above) — purely so the portal can print its own URL at startup, see
       # ConnectionInfoProvider. Only change this if you also change the port mapping above.

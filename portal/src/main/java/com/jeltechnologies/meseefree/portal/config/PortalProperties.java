@@ -3,7 +3,8 @@ package com.jeltechnologies.meseefree.portal.config;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @ConfigurationProperties
-public record PortalProperties(String xrayPort, String portalPort, String portalUserName, String portalPassword, String domain) {
+public record PortalProperties(String xrayPort, String portalPort, String portalUserName, String portalPassword, String domain,
+                               boolean xrayAutoRestart) {
 
     /**
      * Whether the bootstrap credentials from .env are set. They're only honored until the operator

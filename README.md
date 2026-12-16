@@ -92,6 +92,11 @@ Setup can be done within 15 minutes.
    On first start, the stack automatically generates a unique client identity, REALITY keypair, and
    TLS certificate — no manual configuration required beyond the portal credentials above.
 
+   The first start takes a few minutes longer, because it looks for a website near your server to
+   disguise your connection as. To do so it makes one ordinary HTTPS connection to each of the 512
+   nearest addresses, once. Some hosting providers don't allow scanning, however small; if yours
+   doesn't, set `SNI_DOMAIN` in `.env` to a website of your choice first and the scan is skipped.
+
 9. **Open the portal** at `https://<DOMAIN or VPS_IP>:16810`. Log in with the credentials from
    step 5, then choose your own username and password.
 
@@ -107,3 +112,21 @@ Setup can be done within 15 minutes.
    ```
    This creates new connection details, so every client must scan the new QR code (or import the new
    link) to connect again.
+
+## Changing the camouflage website
+
+In the portal, open **Camouflage website** to see which website your connection is disguised as and
+to choose another. The portal checks that the new one is suitable before using it.
+
+Leave **Keep existing devices working** on and nobody has to do anything: your server accepts both
+the old and the new website. Once every device has scanned the new QR code, you can remove the old one.
+An old website that gets blocked or goes offline stops working for the devices that still use it.
+
+**Already running an older version?** Yours is probably disguised as `swcdn.apple.com`, which Xray now
+warns about. Download the new `docker-compose.yaml` (step 4), then update and look for better websites:
+```
+docker compose pull
+docker compose run --rm scanner --force
+docker compose up -d
+```
+The results appear as suggestions on the **Camouflage website** page.

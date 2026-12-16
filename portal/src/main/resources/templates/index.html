@@ -220,6 +220,7 @@
     white-space:nowrap;
     transition:background-color .15s, border-color .15s, color .15s;
   }
+  a.copy{text-decoration:none}
   .copy:hover{background:rgba(29,78,216,.08)}
   .copy.is-copied{color:var(--success);background:rgba(21,128,61,.1)}
 
@@ -469,6 +470,7 @@
         <dd>
           <span class="val" th:text="${info.sni}">swcdn.apple.com</span>
           <button class="copy" type="button" data-copy th:attr="data-value=${info.sni}">Copy</button>
+          <a class="copy" href="/camouflage">Change</a>
         </dd>
       </div>
       <div class="field">
@@ -499,6 +501,7 @@
 
 <footer>
   <a href="/about">About</a>
+  <a href="/camouflage">Camouflage website</a>
   <a href="/account">Change login</a>
 </footer>
 

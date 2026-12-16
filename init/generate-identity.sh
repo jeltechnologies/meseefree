@@ -4,6 +4,8 @@ set -eu
 CONFIG_FILE=/etc/xray/config.json
 TEMPLATE_FILE=/config.template.json
 IDENTITY_FILE=/etc/xray/identity.env
+CANDIDATES_FILE=/etc/xray/sni-candidates.tsv
+FALLBACK_SNI_DOMAIN=swcdn.apple.com
 TLS_DIR=/etc/xray/tls
 TLS_CERT=$TLS_DIR/active.crt
 TLS_KEY=$TLS_DIR/active.key
@@ -19,7 +21,16 @@ else
   UUID=$(cat /proc/sys/kernel/random/uuid)
   SHORT_ID=$(openssl rand -hex 8)
 
-  SNI_DOMAIN=${SNI_DOMAIN:-www.microsoft.com}
+  # Camouflage domain: the operator's choice, else the scanner's best candidate, else the fallback.
+  SNI_DOMAIN=${SNI_DOMAIN:-}
+  if [ -z "$SNI_DOMAIN" ] && [ -s "$CANDIDATES_FILE" ]; then
+    SNI_DOMAIN=$(head -n1 "$CANDIDATES_FILE" | cut -f1)
+  fi
+  if [ -z "$SNI_DOMAIN" ]; then
+    SNI_DOMAIN=$FALLBACK_SNI_DOMAIN
+    echo "WARNING: no camouflage domain found near this server, using $SNI_DOMAIN. It works, but may" >&2
+    echo "WARNING: make it easier for the GFW to block this server. You can change it in the portal." >&2
+  fi
 
   KEYPAIR=$(xray x25519)
   PRIVATE_KEY=$(echo "$KEYPAIR" | awk -F': ' '/^PrivateKey:/ {print $2}')

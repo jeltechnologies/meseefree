@@ -9,19 +9,20 @@ Boot status portal. Both `xray` (443) and `portal` (16810, HTTPS-only) are publi
 host; the portal also publishes port 80, used solely for Let's Encrypt's ACME HTTP-01 challenge.
 
 ```
+scanner (Alpine + RealiTLScanner, ./scanner) — one-shot, finds nearby camouflage domains on first start
 init (teddysun/xray base, ./init) — one-shot init container, generates client identity + REALITY keypair on first start
 xray  (teddysun/xray)  — VLESS+REALITY proxy server, config-driven, port 443
 portal (Spring Boot 4.1 / Java 21, ./portal) — status page + JSON/QR endpoints for the VLESS link, port 8080 internally, published on 16810
 ```
 
-All three are wired together in `docker-compose.yaml`. There is no test suite or linter in this repo.
-`portal` is a Maven project (the only build tooling here); `init`'s `generate-identity.sh` is a plain
-shell script.
+All four are wired together in `docker-compose.yaml`. There is no test suite or linter in this repo.
+`portal` is a Maven project (the only build tooling here); `init`'s `generate-identity.sh` and
+`scanner`'s `find-sni.sh` are plain shell scripts.
 
 ## Releases
 
-Pushing a `v*.*.*` tag triggers `.github/workflows/release.yml`, which builds and pushes the `portal`
-and `init` images to GHCR (`ghcr.io/<owner>/<repo>-portal`, `ghcr.io/<owner>/<repo>-init`, tagged with
+Pushing a `v*.*.*` tag triggers `.github/workflows/release.yml`, which builds and pushes the `portal`,
+`init` and `scanner` images to GHCR (`ghcr.io/<owner>/<repo>-<image>`, tagged with
 both the version and `latest`) and creates a GitHub Release with auto-generated notes. `xray` is not
 built here — it stays the upstream `teddysun/xray:latest` image.
 
@@ -89,7 +90,7 @@ XRAY_PORT=443 PORTAL_USER_NAME=admin PORTAL_PASSWORD=changeme java -jar target/p
     (200 / 401, no redirect) against the same check — costs one PBKDF2 hash per request.
 
 - **Client identity — UUID, short ID, SNI/serverName, and the REALITY X25519 keypair — is fully
-  auto-generated on first start**, nothing is hardcoded. All three services mount the top-level
+  auto-generated on first start**, nothing is hardcoded. All services mount the top-level
   `./data` directory (gitignored in full — it's empty at first checkout) to `/etc/xray`; `data/config.json`
   and `data/identity.env` are runtime-generated and never tracked. The static skeleton +
   placeholder-identity template lives at `init/config.template.json` and is baked into the `init` image
@@ -98,8 +99,8 @@ XRAY_PORT=443 PORTAL_USER_NAME=admin PORTAL_PASSWORD=changeme java -jar target/p
   (`init/generate-identity.sh`, image built `FROM teddysun/xray` so the real `xray` binary is
   available) runs once before `xray`/`portal` start: if `data/config.json` doesn't exist yet it's copied
   from the baked-in template, then (unless `identity.env` already exists) it generates a UUID, a random
-  16-hex-char short ID, an SNI domain (`SNI_DOMAIN`, defaulting to `swcdn.apple.com` — set it in
-  `.env` to change), and a REALITY keypair via `xray x25519` (output parsed from its `PrivateKey:` / `Password (PublicKey):`
+  16-hex-char short ID, an SNI domain (`SNI_DOMAIN` from `.env` if set, else the scanner's best candidate,
+  else `swcdn.apple.com` with a warning — see "Camouflage domain" below), and a REALITY keypair via `xray x25519` (output parsed from its `PrivateKey:` / `Password (PublicKey):`
   lines — reparse both if a future `xray` version changes that wording). All of these are patched into
   `config.json` via `jq` and written to `identity.env` (including `PUBLIC_KEY`) as the "already
   generated" marker. `portal` reads `identity.env` directly off a read-only mount of `./data` (not
@@ -124,10 +125,10 @@ XRAY_PORT=443 PORTAL_USER_NAME=admin PORTAL_PASSWORD=changeme java -jar target/p
     `docker-compose.yaml` adds two more specific mounts that override the parent for just those
     paths — Docker resolves the more specific bind mount for any path under it. `./data/tls:/etc/xray/tls`
     (no `:ro`): the portal genuinely needs to write here (to persist `acme-account.key`, and to
-    install/renew Let's Encrypt certs, and to store the operator's hashed portal login — see
-    "Portal login" above). `./data/config.json:/etc/xray/config.json` (no `:ro`): the
-    portal writes the connection label into the client's `email` field here (see "Connection
-    label" below). — `identity.env` stays read-only, the portal never touches that one. If you ever
+    install/renew Let's Encrypt certs, to store the operator's hashed portal login — see
+    "Portal login" above — and to write the `xray-restart` marker). `./data/config.json:/etc/xray/config.json` (no `:ro`): the
+    portal writes the connection label into the client's `email` field and the camouflage domains
+    here (see "Connection label" and "Camouflage domain" below). — `identity.env` stays read-only, the portal never touches that one. If you ever
     see ACME renewal (or a label rename) failing with a read-only-filesystem error, these mounts
     are the first thing to check.
   - **Self-signed fallback**: `generate-identity.sh` generates `active.crt`/`active.key` with
@@ -218,9 +219,9 @@ XRAY_PORT=443 PORTAL_USER_NAME=admin PORTAL_PASSWORD=changeme java -jar target/p
   country"` (the same geoip lookup used for the old location-only label), unless a renamed value is
   already present in `config.json`. The status page's "Label" field lets the operator rename it at
   any time via `POST /rename` (`PortalController`) → `ConnectionInfoProvider.rename(String)`, which
-  updates the in-memory `AtomicReference<ConnectionInfo>` immediately (no portal restart — this is
-  the one field in `ConnectionInfoProvider` that isn't frozen at startup) and persists the new value
-  via `XrayClientLabelStore` into the xray client's own `email` field in `config.json` — a real
+  updates the in-memory `AtomicReference<ConnectionInfo>` immediately (no portal restart — the label and
+  the camouflage domain are the only fields in `ConnectionInfoProvider` not frozen at startup) and persists the new value
+  via `XrayConfigStore` into the xray client's own `email` field in `config.json` — a real
   field xray understands (used in its own access-log lines to identify a client), chosen specifically
   so the label survives an `xray` restart rather than living only in portal memory. The write goes
   into `config.json`'s existing inode (open + truncate, not a temp-file rename), same invariant
@@ -230,10 +231,35 @@ XRAY_PORT=443 PORTAL_USER_NAME=admin PORTAL_PASSWORD=changeme java -jar target/p
   or cares about this field, so connections work identically regardless. And rotating the identity
   (deleting `identity.env`/`config.json` to regenerate from `init/config.template.json`) also resets
   the label back to the geoip default, since that regenerates `config.json` from scratch.
+- **Camouflage domain (REALITY SNI).**
+  - **Why scan**: Xray warns (and the GFW reportedly blocks more) when `serverNames` contains `apple`,
+    `icloud`, `microsoft` or ends in `.ru`/`.ir`/`.cn`; a site hosted near the server is the better
+    disguise. `scanner/find-sni.sh` scans the 512 nearest addresses, keeps names that really resolve to
+    the scanned IP with a valid cert, TLS 1.3, X25519 and HTTP/2 (this drops neighbours that are REALITY
+    servers showing e.g. Apple's cert), scores them for expected stability (domain age via RDAP, Tranco
+    rank, organisation certificate, real home page) and writes `data/sni-candidates.tsv`. Address count
+    and thread count are deliberately low — scanning can get a VPS flagged for abuse; don't raise them
+    or make it repeat. It is skipped if `identity.env` or the candidates file exists or `SNI_DOMAIN` is
+    set (`--force` overrides), and must always exit 0 because `init` waits for it. To test without
+    scanning, point `SCAN_COMMAND` at a script printing `ip name` lines and set `PUBLIC_IP`.
+  - **Source of truth after first start** is `serverNames` in `config.json`: first entry = active domain
+    (used in the VLESS link), others = earlier domains kept for existing clients. `SNI_DOMAIN` in
+    `identity.env` is only the initial value.
+  - **Several domains at once**: REALITY has one `dest` for all `serverNames`, so with more than one
+    domain `XrayConfigStore#writeDomains` points `dest` at an internal `dokodemo-door` inbound
+    (`127.0.0.1:10443`) that sniffs the SNI and routes each domain to its own website; unknown SNIs go
+    to the active domain. Everything it adds is tagged `reality-dest*`. The VLESS inbound must stay
+    `inbounds[0]`. With one domain the config is the plain `dest: <domain>:443`.
+  - **Changing it**: `GET/POST /camouflage` and `POST /camouflage/remove` (`web/CamouflageController`);
+    `camouflage/CamouflageDomainChecker` verifies a domain first, since a bad one locks out all clients.
+  - **Restarting xray**: the portal has no Docker access. It changes `data/tls/xray-restart`, which the
+    shell wrapper around xray in `docker-compose.yaml` polls; that tests the new config and exits so
+    Docker restarts the container. `XRAY_AUTO_RESTART` tells the portal the wrapper is there; without
+    it (older compose file) the page asks the operator to run `docker compose restart xray`.
 - Portal routes (all HTTPS, all Basic-Auth-gated): `/` (HTML status page), `/json` and `/api`
   (connection info as JSON), `/qr` (PNG QR code of the VLESS link), `POST /rename` (renames the
   connection label — see "Connection label" above), `GET/POST /account` (change login — see
-  "Portal login" above). Plus one unauthenticated route on the
+  "Portal login" above), `GET/POST /camouflage` (change the camouflage domain). Plus one unauthenticated route on the
   plain-HTTP port only: `/.well-known/acme-challenge/{token}` (see "TLS / HTTPS"). All other
   connection details read from env vars set by `docker-compose.yaml`; there's no config file for the
   portal (except the connection label, written to `data/config.json`).

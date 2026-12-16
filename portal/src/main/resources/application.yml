@@ -24,6 +24,7 @@ portal-port: ${PORTAL_PORT:16810}
 portal-user-name: ${PORTAL_USER_NAME:}
 portal-password: ${PORTAL_PASSWORD:}
 domain: ${DOMAIN:}
+xray-auto-restart: ${XRAY_AUTO_RESTART:false}
 
 acme:
   http-port: 8880

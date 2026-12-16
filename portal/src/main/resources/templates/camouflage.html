@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<meta name="theme-color" content="#FFFFFF"/>
+<title>Me See Free</title>
+<style>
+  :root{
+    --page:   #FFFFFF;
+    --paper:  #FFFFFF;
+    --ink:    #1F2937;
+    --label:  #6B7280;
+    --accent: #1D4ED8;
+    --line:   #E5E7EB;
+    --error:  #B3261E;
+    --sans: Arial, Helvetica, "Liberation Sans", Arimo, sans-serif;
+  }
+
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--page);
+    color:var(--ink);
+    font-family:var(--sans);
+    min-height:100vh;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    padding:16px;
+  }
+
+  .card{
+    width:100%;
+    max-width:460px;
+    background:var(--paper);
+    border-radius:12px;
+    border:1px solid var(--line);
+    box-shadow:0 1px 3px rgba(17,24,39,.06), 0 8px 24px -12px rgba(17,24,39,.12);
+    padding:28px 26px 26px;
+  }
+  h1{
+    margin:0 0 20px;
+    font-size:.95rem;
+    font-weight:600;
+    letter-spacing:.02em;
+  }
+  label{
+    display:block;
+    font-size:.68rem;
+    font-weight:600;
+    letter-spacing:.08em;
+    text-transform:uppercase;
+    color:var(--label);
+    margin:0 0 6px;
+  }
+  input[type=text]{
+    width:100%;
+    font-family:inherit;
+    font-size:.9rem;
+    color:var(--ink);
+    background:#fff;
+    border:1px solid var(--line);
+    border-radius:8px;
+    padding:9px 11px;
+    margin:0 0 16px;
+  }
+  input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+  button{
+    width:100%;
+    font-family:inherit;
+    font-size:.85rem;
+    font-weight:600;
+    color:var(--paper);
+    background:var(--ink);
+    border:none;
+    border-radius:8px;
+    padding:10px;
+    cursor:pointer;
+  }
+  button:hover{background:#111827}
+  .note{
+    font-size:.8rem;
+    line-height:1.45;
+    color:var(--label);
+    margin:-8px 0 18px;
+  }
+  .cancel{
+    display:block;
+    text-align:center;
+    font-size:.8rem;
+    color:var(--label);
+    margin-top:14px;
+  }
+  .error{
+    font-size:.78rem;
+    color:var(--error);
+    margin:-6px 0 16px;
+  }
+  h2{margin:26px 0 8px;font-size:.85rem;font-weight:600}
+  p{font-size:.85rem;line-height:1.5;margin:0 0 14px}
+  .note{margin:0 0 14px}
+  .error{margin:0 0 14px}
+  .current{font-weight:600;overflow-wrap:anywhere}
+  .ok{background:#ECFDF5;border:1px solid #A7F3D0;border-radius:8px;padding:10px 12px}
+  .ok p{margin:0}
+  .warn{background:#FFFBEB;border:1px solid #FDE68A;border-radius:8px;padding:10px 12px}
+  .check{display:flex;gap:8px;align-items:flex-start;margin:0 0 6px;font-size:.85rem;font-weight:600;
+    letter-spacing:0;text-transform:none;color:var(--ink)}
+  .check input{margin:2px 0 0}
+  .choices{margin:0 0 16px}
+  .choice{display:flex;gap:10px;align-items:flex-start;margin:0;padding:8px 0;border-top:1px solid var(--line);
+    font-size:.85rem;font-weight:400;letter-spacing:0;text-transform:none;color:var(--ink);cursor:pointer}
+  .choice input{margin:2px 0 0;flex:none}
+  .choice span{overflow-wrap:anywhere}
+  .choice small{display:block;color:var(--label);font-size:.75rem}
+  .choice.in-use{color:var(--label);cursor:default}
+  ul{list-style:none;margin:0;padding:0}
+  li{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:8px 0;border-top:1px solid var(--line)}
+  li span{font-size:.85rem;overflow-wrap:anywhere}
+  button.small{width:auto;flex:none;font-size:.75rem;padding:6px 12px;background:#fff;color:var(--ink);border:1px solid var(--line)}
+  button.small:hover{background:#F3F4F6}
+</style>
+</head>
+<body>
+
+<main class="card">
+  <h1>Camouflage website</h1>
+
+  <div class="ok" role="status" th:if="${changed}">
+    <p><b>Changed.</b>
+      <th:block th:if="${keptExisting}">Devices that are already set up keep working. New devices get the new website from the QR code.</th:block>
+      <th:block th:unless="${keptExisting}">Every device must now scan the new <a href="/">QR code</a>.</th:block></p>
+  </div>
+  <div class="ok" role="status" th:if="${removed}">
+    <p><b th:text="${removed}">old.example.com</b> was removed. Devices that still used it must scan the <a href="/">QR code</a> again.</p>
+  </div>
+  <p class="note" th:if="${applied and autoRestart}" style="margin-top:14px">The VPN restarts by itself. Connections drop for a few seconds.</p>
+  <p class="warn" th:if="${applied and !autoRestart}" style="margin-top:14px">One more step: run
+    <code>docker compose restart xray</code> on your server. Until then the old setting stays active.</p>
+
+  <p>To anyone watching, your connection looks like a visit to
+    <span class="current" th:text="${active}">www.example.com</span>.</p>
+  <p class="warn" th:if="${activeFlagged}">Xray warns that this website makes it more likely that China's firewall blocks your
+    server. Choosing another one is recommended.</p>
+
+  <h2>Choose a website</h2>
+  <p class="error" role="alert" th:if="${error}" th:text="${error}">Not a valid domain.</p>
+  <form method="post" action="/camouflage">
+    <div class="choices" role="radiogroup" aria-label="Website" th:unless="${#lists.isEmpty(candidates)}">
+      <p class="note">These were found near your server, with the most stable ones first.</p>
+      <label class="choice" th:each="c : ${candidates}" th:classappend="${c.domain == active} ? 'in-use'">
+        <input type="radio" name="choice" th:value="${c.domain}" th:disabled="${c.domain == active}"
+               th:checked="${c.domain == selected}"/>
+        <span><th:block th:text="${c.domain}">www.example.org</th:block><b th:if="${c.domain == active}"> (in use)</b>
+          <small th:text="${c.reasons}">real website</small></span>
+      </label>
+      <label class="choice">
+        <input type="radio" name="choice" value="" id="custom" th:checked="${selected == null}"/>
+        <span>Another website<small>Enter your own choice below</small></span>
+      </label>
+    </div>
+    <label for="domain">Your own choice</label>
+    <input type="text" id="domain" name="domain" maxlength="253" autocapitalize="none" autocomplete="off"
+           spellcheck="false" placeholder="www.example.com" th:value="${entered}"/>
+    <label class="check"><input type="checkbox" name="keepExisting" value="true" id="keep"
+           th:checked="${keepExisting == null or keepExisting}"/> Keep existing devices working</label>
+    <p class="note">Leave this on and nobody has to do anything: the server accepts both the old and the new website.
+      Turn it off if the old website is blocked or went offline. Every device then stops working until it scans the new QR code.</p>
+    <button type="submit">Check and change</button>
+  </form>
+
+  <th:block th:unless="${#lists.isEmpty(earlier)}">
+    <h2>Earlier websites still accepted</h2>
+    <p class="note">Remove one when all your devices have scanned the new QR code. Devices that still use it stop working.
+      They also stop working if that website goes offline.</p>
+    <ul>
+      <li th:each="d : ${earlier}">
+        <span th:text="${d}">old.example.com</span>
+        <form method="post" action="/camouflage/remove">
+          <input type="hidden" name="domain" th:value="${d}"/>
+          <button class="small" type="submit" th:attr="aria-label='Remove ' + ${d}">Remove</button>
+        </form>
+      </li>
+    </ul>
+  </th:block>
+
+  <a class="cancel" href="/">Back</a>
+</main>
+
+<script>
+  // Typing a website selects "Another website".
+  document.getElementById('domain').addEventListener('input', function(){
+    var custom = document.getElementById('custom');
+    if (custom) custom.checked = true;
+  });
+</script>
+</body>
+</html>
