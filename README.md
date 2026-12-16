@@ -138,13 +138,3 @@ The portal checks that the new one is suitable before using it.
 Leave **Keep existing devices working** on and nobody has to do anything: your server accepts both
 the old and the new website. Once every device has scanned the new QR code, you can remove the old one.
 An old website that gets blocked or goes offline stops working for the devices that still use it.
-
-**Already running an older version?** Yours is probably disguised as `swcdn.apple.com`, which Xray now
-warns about. Download the new `docker-compose.yaml` (step 4), optionally set `DOMAIN` (step 6), then
-update and look for better websites:
-```
-docker compose pull
-docker compose run --rm scanner --force
-docker compose up -d
-```
-Then choose one on the **Camouflage website** page. Nothing changes until you do.
